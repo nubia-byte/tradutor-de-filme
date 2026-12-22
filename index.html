@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0c12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tradutor">
+<title>Tradutor de Filme</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-180.png">
+<style>
+  :root {
+    --fundo: #0f0c12;
+    --cartao: #1a1520;
+    --borda: #2d2433;
+    --rosa: #ff5fa2;
+    --rosa-claro: #ffb3d1;
+    --texto: #f4eef6;
+    --apagado: #9a8ea3;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--fundo); color: var(--texto);
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; color: var(--rosa-claro); }
+  .sub { color: var(--apagado); font-size: 14px; margin: 0 0 20px; }
+  .oculto { display: none !important; }
+  label { display: block; font-size: 14px; color: var(--apagado); margin: 14px 0 6px; }
+  input, select { width: 100%; padding: 14px; font-size: 16px; color: var(--texto);
+    background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; outline: none; }
+  input:focus, select:focus { border-color: var(--rosa); }
+  button { font: inherit; cursor: pointer; }
+  .botao { width: 100%; margin-top: 16px; padding: 15px; font-size: 16px; font-weight: 600;
+    color: #1a0b12; background: var(--rosa); border: 0; border-radius: 12px; }
+  .link { background: none; border: 0; color: var(--apagado); font-size: 13px; text-decoration: underline; padding: 8px 0; }
+  .ajuda { font-size: 13px; color: var(--apagado); line-height: 1.5; }
+  .ajuda a { color: var(--rosa-claro); }
+
+  #tela-principal { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .centro { display: flex; flex-direction: column; align-items: center; margin: 10px 0 18px; }
+  #ligar { width: 150px; height: 150px; border-radius: 50%; border: 0; font-size: 19px; font-weight: 700;
+    color: #1a0b12; background: var(--rosa); box-shadow: 0 0 0 0 rgba(255,95,162,.5); transition: transform .15s; }
+  #ligar:active { transform: scale(.96); }
+  #ligar.ativo { background: var(--cartao); color: var(--rosa); border: 3px solid var(--rosa); animation: pulso 2s infinite; }
+  @keyframes pulso { 0% { box-shadow: 0 0 0 0 rgba(255,95,162,.45); } 70% { box-shadow: 0 0 0 22px rgba(255,95,162,0); } 100% { box-shadow: 0 0 0 0 rgba(255,95,162,0); } }
+  #status { margin-top: 14px; font-size: 15px; color: var(--apagado); text-align: center; min-height: 20px; }
+  #nivel { width: 150px; height: 6px; margin-top: 10px; border-radius: 3px; background: var(--cartao); overflow: hidden; }
+  #nivel div { height: 100%; width: 0; background: var(--rosa); transition: width .1s; }
+
+  #legenda { flex: 1; min-height: 120px; overflow-y: auto; padding: 16px; border-radius: 14px; background: var(--cartao);
+    font-size: 19px; line-height: 1.45; color: var(--rosa-claro); }
+  #legenda:empty::before { content: "A tradução escrita aparece aqui."; color: var(--apagado); font-size: 15px; }
+  .rodape { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<section id="tela-chave" class="oculto">
+  <h1>Tradutor de Filme</h1>
+  <p class="sub">Inglês → português no seu fone</p>
+  <label for="chave">Sua chave da OpenAI</label>
+  <input id="chave" type="password" placeholder="sk-..." autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button class="botao" id="salvar-chave">Guardar</button>
+  <p class="ajuda">A chave fica guardada só neste celular.<br>
+    Para criar uma: <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a></p>
+</section>
+
+<section id="tela-principal" class="oculto">
+  <h1>Tradutor de Filme</h1>
+  <p class="sub">Aponte o celular para a TV e dê play no filme.</p>
+
+  <div class="centro">
+    <button id="ligar">Começar</button>
+    <div id="nivel"><div></div></div>
+    <div id="status"></div>
+  </div>
+
+  <div id="legenda"></div>
+
+  <label for="microfone">Microfone</label>
+  <select id="microfone"><option value="">Automático</option></select>
+
+  <div class="rodape">
+    <button class="link" id="limpar">Limpar legenda</button>
+    <button class="link" id="trocar-chave">Trocar chave</button>
+  </div>
+</section>
+
+<audio id="voz" autoplay playsinline></audio>
+
+<script>
+const MODELO = "gpt-realtime-translate";
+const API = "https://api.openai.com/v1/realtime/translations";
+const $ = (id) => document.getElementById(id);
+
+let rodando = false;
+let pc = null, canal = null, microfone = null, audioCtx = null, travaTela = null;
+let idioma = localStorage.getItem("idioma");
+let tentativas = 0;
+
+function mostrarTela() {
+  const temChave = !!localStorage.getItem("chave");
+  $("tela-chave").classList.toggle("oculto", temChave);
+  $("tela-principal").classList.toggle("oculto", !temChave);
+}
+
+function status(texto) { $("status").textContent = texto; }
+
+$("salvar-chave").onclick = () => {
+  const chave = $("chave").value.trim();
+  if (!chave.startsWith("sk-")) { alert("Essa chave não parece certa. Ela começa com sk-."); return; }
+  localStorage.setItem("chave", chave);
+  $("chave").value = "";
+  mostrarTela();
+};
+
+$("trocar-chave").onclick = () => {
+  if (!confirm("Apagar a chave guardada e colar outra?")) return;
+  parar();
+  localStorage.removeItem("chave");
+  mostrarTela();
+};
+
+$("limpar").onclick = () => { $("legenda").textContent = ""; };
+
+$("microfone").onchange = () => {
+  localStorage.setItem("microfone", $("microfone").value);
+  if (!rodando) return;
+  desconectar();
+  soltarMicrofone();
+  conectar();
+};
+
+$("ligar").onclick = () => rodando ? parar() : comecar();
+
+async function listarMicrofones() {
+  const lista = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+  const escolhido = localStorage.getItem("microfone") || "";
+  const select = $("microfone");
+  select.innerHTML = '<option value="">Automático</option>';
+  lista.forEach((d, i) => {
+    if (!d.deviceId || d.deviceId === "default") return;
+    const op = document.createElement("option");
+    op.value = d.deviceId;
+    op.textContent = d.label || `Microfone ${i + 1}`;
+    select.appendChild(op);
+  });
+  select.value = [...select.options].some(o => o.value === escolhido) ? escolhido : "";
+}
+
+async function pegarMicrofone() {
+  const id = $("microfone").value;
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      deviceId: id ? { exact: id } : undefined,
+      // com fone não há eco; desligar o filtro de eco evita cortar o som da TV
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: true,
+      channelCount: 1,
+    },
+  });
+}
+
+function medirNivel(stream) {
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const analisador = audioCtx.createAnalyser();
+  analisador.fftSize = 512;
+  audioCtx.createMediaStreamSource(stream).connect(analisador);
+  const dados = new Uint8Array(analisador.fftSize);
+  const barra = $("nivel").firstElementChild;
+  const ctx = audioCtx;
+  (function loop() {
+    if (audioCtx !== ctx) { barra.style.width = "0"; return; }
+    analisador.getByteTimeDomainData(dados);
+    let pico = 0;
+    for (const v of dados) pico = Math.max(pico, Math.abs(v - 128));
+    barra.style.width = Math.min(100, pico * 1.6) + "%";
+    requestAnimationFrame(loop);
+  })();
+}
+
+async function criarChaveTemporaria(lingua) {
+  const r = await fetch(`${API}/client_secrets`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${localStorage.getItem("chave")}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session: {
+        model: MODELO,
+        audio: {
+          input: { noise_reduction: { type: "far_field" } },
+          output: { language: lingua },
+        },
+      },
+    }),
+  });
+  const dados = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const erro = new Error(dados.error?.message || `erro ${r.status}`);
+    erro.status = r.status;
+    erro.param = dados.error?.param || "";
+    throw erro;
+  }
+  return dados.value;
+}
+
+async function chaveEmPortugues() {
+  const opcoes = idioma ? [idioma] : ["pt-BR", "pt"];
+  let ultimoErro;
+  for (const lingua of opcoes) {
+    try {
+      const chave = await criarChaveTemporaria(lingua);
+      idioma = lingua;
+      localStorage.setItem("idioma", lingua);
+      return chave;
+    } catch (e) {
+      ultimoErro = e;
+      if (e.status !== 400) throw e;  // só tenta o outro código se o problema for o idioma
+    }
+  }
+  throw ultimoErro;
+}
+
+function mostrarLegenda(texto) {
+  const caixa = $("legenda");
+  const noFim = caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight < 40;
+  caixa.textContent += texto.replace(/([.?!]) /g, "$1\n");
+  if (caixa.textContent.length > 4000) caixa.textContent = caixa.textContent.slice(-3000);
+  if (noFim) caixa.scrollTop = caixa.scrollHeight;
+}
+
+async function conectar() {
+  status("Conectando...");
+  try {
+    if (!microfone) {
+      microfone = await pegarMicrofone();
+      await listarMicrofones();
+      medirNivel(microfone);
+    }
+    const chaveTemporaria = await chaveEmPortugues();
+    if (!rodando) return;
+
+    pc = new RTCPeerConnection();
+    const saida = $("voz");
+    pc.ontrack = (e) => { saida.srcObject = e.streams[0]; saida.play().catch(() => {}); };
+    pc.addTrack(microfone.getAudioTracks()[0], microfone);
+
+    canal = pc.createDataChannel("oai-events");
+    canal.onopen = () => { tentativas = 0; status("Traduzindo"); };
+    canal.onmessage = (m) => {
+      const evento = JSON.parse(m.data);
+      if (evento.type === "session.output_transcript.delta") mostrarLegenda(evento.delta);
+      else if (evento.type === "error") console.warn(evento.error);
+    };
+    canal.onclose = () => reconectar();
+    pc.onconnectionstatechange = () => {
+      if (["failed", "closed"].includes(pc?.connectionState)) reconectar();
+    };
+
+    const oferta = await pc.createOffer();
+    await pc.setLocalDescription(oferta);
+    const r = await fetch(`${API}/calls`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${chaveTemporaria}`, "Content-Type": "application/sdp" },
+      body: oferta.sdp,
+    });
+    if (!r.ok) throw new Error(`erro ${r.status}: ${await r.text()}`);
+    await pc.setRemoteDescription({ type: "answer", sdp: await r.text() });
+  } catch (e) {
+    if (e.status === 401) {
+      parar();
+      alert("A OpenAI recusou a chave. Toque em \"Trocar chave\" e cole uma nova.");
+      return;
+    }
+    if (e.status === 429) {
+      parar();
+      alert("Sua conta da OpenAI está sem crédito ou no limite. Coloque crédito em platform.openai.com.");
+      return;
+    }
+    if (e.name === "NotAllowedError") {
+      parar();
+      alert("O celular não deixou usar o microfone. Libere o microfone para este site e tente de novo.");
+      return;
+    }
+    console.error(e);
+    reconectar();
+  }
+}
+
+function desconectar() {
+  const velho = pc;
+  pc = null;
+  if (canal) { canal.onclose = null; canal = null; }
+  if (velho) { velho.onconnectionstatechange = null; velho.close(); }
+}
+
+let reconectando = false;
+function reconectar() {
+  if (!rodando || reconectando) return;
+  reconectando = true;
+  desconectar();
+  tentativas++;
+  const espera = Math.min(10, tentativas * 2);
+  status(`A conexão caiu. Tentando de novo em ${espera} s...`);
+  setTimeout(() => { reconectando = false; if (rodando) conectar(); }, espera * 1000);
+}
+
+async function manterTelaLigada() {
+  try { travaTela = await navigator.wakeLock?.request("screen"); } catch {}
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && rodando) manterTelaLigada();
+});
+
+async function comecar() {
+  rodando = true;
+  tentativas = 0;
+  $("ligar").classList.add("ativo");
+  $("ligar").textContent = "Parar";
+  $("voz").play().catch(() => {});  // libera o som no iPhone, que exige um toque
+  manterTelaLigada();
+  conectar();
+}
+
+function soltarMicrofone() {
+  if (microfone) { microfone.getTracks().forEach(t => t.stop()); microfone = null; }
+  if (audioCtx) { audioCtx.close(); audioCtx = null; }
+}
+
+function parar() {
+  rodando = false;
+  desconectar();
+  soltarMicrofone();
+  if (travaTela) { travaTela.release().catch(() => {}); travaTela = null; }
+  $("ligar").classList.remove("ativo");
+  $("ligar").textContent = "Começar";
+  status("");
+}
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+mostrarTela();
+</script>
+</body>
+</html>
